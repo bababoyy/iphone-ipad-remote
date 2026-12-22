@@ -1,0 +1,78 @@
+name: PencilNext iPadOS
+on:
+  push:
+    branches: [pencilnext]
+    paths: ['.github/workflows/pencilnext.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 10
+    steps:
+      - name: Compile for iPad and verify ad hoc signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > PencilNext.m <<'SOURCE'
+          #import <UIKit/UIKit.h>
+          @interface ALSPencilNext : NSObject <UIPencilInteractionDelegate>
+          @property(nonatomic,strong) UIPencilInteraction *pencil;
+          @end
+          @implementation ALSPencilNext
+          - (void)attach:(UIWindow *)w {
+              if (!w.isKeyWindow || self.pencil.view == w) return;
+              [self.pencil.view removeInteraction:self.pencil];
+              [w addInteraction:self.pencil];
+          }
+          - (void)key:(NSNotification *)n { [self attach:n.object]; }
+          - (void)start {
+              self.pencil = [UIPencilInteraction new];
+              self.pencil.delegate = self;
+              [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(key:) name:UIWindowDidBecomeKeyNotification object:nil];
+              for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
+                  if ([scene isKindOfClass:UIWindowScene.class])
+                      [self attach:((UIWindowScene *)scene).keyWindow];
+          }
+          - (void)pencilInteraction:(UIPencilInteraction *)p didReceiveSqueeze:(UIPencilInteractionSqueeze *)s {
+              if (s.phase != UIPencilInteractionPhaseEnded) return;
+              UIWindow *w = (UIWindow *)p.view;
+              if (!w.isKeyWindow) return;
+              CGSize size = w.bounds.size;
+              UIView *v = [w hitTest:CGPointMake(size.width*.45,size.height*.46) withEvent:nil];
+              for (; v; v=v.superview) {
+                  if (![v isKindOfClass:UIScrollView.class]) continue;
+                  UIScrollView *list = (UIScrollView *)v;
+                  CGFloat h = list.bounds.size.height;
+                  if (h < size.height*.62 || list.bounds.size.width < size.width*.48 || list.contentSize.height <= h+1) continue;
+                  if (!list.scrollEnabled || list.tracking || list.decelerating) return;
+                  CGPoint point = list.contentOffset;
+                  CGFloat end = list.contentSize.height - h + list.adjustedContentInset.bottom;
+                  if (end-point.y < 2) return;
+                  point.y = MIN(end,point.y+h);
+                  [list setContentOffset:point animated:YES];
+                  return;
+              }
+          }
+          @end
+          __attribute__((constructor)) static void install(void) {
+              dispatch_async(dispatch_get_main_queue(), ^{
+                  static ALSPencilNext *controller;
+                  controller = [ALSPencilNext new];
+                  [controller start];
+              });
+          }
+          SOURCE
+          xcrun --sdk iphoneos clang -isysroot "$(xcrun --sdk iphoneos --show-sdk-path)" -target arm64-apple-ios17.5 -dynamiclib -fobjc-arc -fblocks -Oz -framework UIKit -framework Foundation -Wl,-install_name,@rpath/PencilNext.dylib -o PencilNext.dylib PencilNext.m
+          codesign --force --sign - --timestamp=none --identifier dev.pencilnext.tweak PencilNext.dylib
+          codesign --verify --strict --verbose=4 PencilNext.dylib
+          codesign -dv --verbose=4 PencilNext.dylib
+          xcrun vtool -show-build PencilNext.dylib
+          otool -L PencilNext.dylib
+          shasum -a 256 PencilNext.dylib
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PencilNext-arm64
+          path: PencilNext.dylib
+          if-no-files-found: error
