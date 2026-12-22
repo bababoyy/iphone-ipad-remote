@@ -2,7 +2,6 @@ name: PencilNext iPadOS
 on:
   push:
     branches: [pencilnext]
-    paths: ['.github/workflows/pencilnext.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -71,7 +70,7 @@ jobs:
           xcrun vtool -show-build PencilNext.dylib
           otool -L PencilNext.dylib
           shasum -a 256 PencilNext.dylib
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: PencilNext-arm64
           path: PencilNext.dylib
